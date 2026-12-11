@@ -1,0 +1,577 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Current Detect 關機漏電量測原理與時序示意圖</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Noto+Sans+TC:wght@400;500;700;900&display=swap" rel="stylesheet" />
+  <style>
+    body {
+      font-family: 'Inter', 'Noto Sans TC', sans-serif;
+      background-color: #0f172a;
+      color: #f8fafc;
+    }
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col justify-between p-4 md:p-8">
+
+  <!-- 頂部標題與核心原理摘要 -->
+  <header class="max-w-6xl w-full mx-auto mb-6">
+    <div class="flex flex-col md:flex-row md:items-center md:justify-between gap-4 border-b border-slate-800 pb-5">
+      <div>
+        <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-sky-500/10 border border-sky-500/30 text-sky-400 text-xs font-bold tracking-wider uppercase mb-2">
+          <span>Hardware Architecture &amp; Test Flow</span>
+        </div>
+        <h1 class="text-2xl md:text-3xl font-extrabold text-white tracking-tight">
+          Current Detect 關機漏電量測（MPC 機制）原理與時序圖
+        </h1>
+        <p class="text-slate-400 text-sm md:text-base mt-1">
+          電池 PCM 保護板 IC 獨立執行量測與記錄，完全不依賴 Android OS 運作或維持喚醒狀態
+        </p>
+      </div>
+
+      <!-- 互動控制按鈕區 -->
+      <div class="flex flex-wrap items-center gap-2">
+        <button id="btnPlayPause" class="px-4 py-2.5 rounded-xl bg-sky-500 hover:bg-sky-400 active:scale-95 text-slate-950 font-bold text-sm transition shadow-lg shadow-sky-500/20 flex items-center gap-2 cursor-pointer">
+          <span id="playIcon">⏸</span>
+          <span id="playText">暫停模擬</span>
+        </button>
+        <button id="btnReset" class="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 active:scale-95 text-slate-200 font-semibold text-sm border border-slate-700 transition cursor-pointer">
+          ↺ 重新播放
+        </button>
+        <button id="btnToggleFault" class="px-4 py-2.5 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 active:scale-95 text-emerald-300 font-semibold text-sm border border-emerald-500/40 transition cursor-pointer">
+          切換情境：<span id="faultModeLabel" class="font-bold underline">正常機台 (PASS)</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- 三大核心設計亮點卡片 -->
+    <div class="grid grid-cols-1 md:grid-cols-3 gap-4 mt-5">
+      <div class="bg-slate-900/90 border border-slate-800 rounded-2xl p-4">
+        <div class="text-xs font-bold text-sky-400 uppercase tracking-wider mb-1">01 / 獨立硬體量測</div>
+        <div class="text-base font-bold text-white">PCM IC 自主執行</div>
+        <p class="text-xs text-slate-400 mt-1 leading-relaxed">
+          量測與數據儲存皆在電池保護板（PCM）IC 內部完成，OS 徹底關機斷電仍可精準捕捉真實靜態漏電。
+        </p>
+      </div>
+      <div class="bg-slate-900/90 border border-slate-800 rounded-2xl p-4">
+        <div class="text-xs font-bold text-amber-400 uppercase tracking-wider mb-1">02 / 180s + 60s 精準窗口</div>
+        <div class="text-base font-bold text-white">避開關機瞬態干擾</div>
+        <p class="text-xs text-slate-400 mt-1 leading-relaxed">
+          關機後先等待 <span class="text-amber-300 font-semibold">180 秒</span> 讓系統電容放電與周邊完全休眠，再執行 <span class="text-emerald-300 font-semibold">60 秒</span> 漏電流採樣。
+        </p>
+      </div>
+      <div class="bg-slate-900/90 border border-slate-800 rounded-2xl p-4">
+        <div class="text-xs font-bold text-purple-400 uppercase tracking-wider mb-1">03 / 雙寄存器交握</div>
+        <div class="text-base font-bold text-white">0x00B0 啟用 ➔ 0x00B1 讀取</div>
+        <p class="text-xs text-slate-400 mt-1 leading-relaxed">
+          關機前寫入 <code class="text-sky-300 bg-slate-800 px-1.5 py-0.5 rounded">0x00B0</code> 啟動 MPC 偵測；重開機後讀取 <code class="text-purple-300 bg-slate-800 px-1.5 py-0.5 rounded">0x00B1</code> 判定是否異常漏電。
+        </p>
+      </div>
+    </div>
+  </header>
+
+  <!-- 主要 Canvas 動態示意圖區 -->
+  <main class="max-w-6xl w-full mx-auto flex-grow flex flex-col">
+    <div class="relative w-full bg-slate-900 border border-slate-800 rounded-2xl shadow-2xl overflow-hidden" style="height: 540px;">
+      <canvas id="diagramCanvas"></canvas>
+    </div>
+
+    <!-- 底部時間軸快速跳轉控制列 -->
+    <div class="mt-4 bg-slate-900/90 border border-slate-800 rounded-2xl p-4 flex flex-col sm:flex-row items-center justify-between gap-4">
+      <div class="flex items-center gap-3 w-full sm:w-auto">
+        <span class="text-xs font-bold text-slate-400 whitespace-nowrap">快速檢視階段：</span>
+        <div class="flex flex-wrap gap-2">
+          <button data-stage="0" class="stage-btn px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition cursor-pointer">
+            1. 啟用 0x00B0 &amp; 關機
+          </button>
+          <button data-stage="1" class="stage-btn px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition cursor-pointer">
+            2. Delay Timer (180s)
+          </button>
+          <button data-stage="2" class="stage-btn px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition cursor-pointer">
+            3. 漏電量測 (60s)
+          </button>
+          <button data-stage="3" class="stage-btn px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition cursor-pointer">
+            4. 重開機讀取 0x00B1
+          </button>
+        </div>
+      </div>
+      <div class="text-xs text-slate-400">
+        總耗時週期：<span class="text-white font-bold">180s (等待) + 60s (量測) = 240s (4 分鐘)</span> 關機靜置期
+      </div>
+    </div>
+  </main>
+
+  <script>
+    /**
+     * Current Detect 關機漏電量測互動式 Canvas 動畫與架構圖
+     */
+    const canvas = document.getElementById('diagramCanvas');
+    const ctx = canvas.getContext('2d');
+
+    // 模擬狀態參數
+    let isPlaying = true;
+    let isLeakageFault = false; // false = 正常機台 (PASS), true = 異常漏電機台 (FAIL)
+    let progress = 0; // 0.0 ~ 1.0 代表完整 4 階段週期
+    let lastTimestamp = null;
+
+    // 階段區間定義 (佔總動畫時間比例)
+    // Stage 0: 0.00 - 0.18 (寫入 0x00B0 & 執行關機)
+    // Stage 1: 0.18 - 0.52 (PCM IC 內部 Delay Timer 180 秒等待)
+    // Stage 2: 0.52 - 0.80 (PCM IC 執行 60 秒漏電量測與內部記錄)
+    // Stage 3: 0.80 - 1.00 (手機重新開機，讀取 0x00B1 判定結果)
+    const STAGE_BOUNDS = [0.0, 0.18, 0.52, 0.80, 1.0];
+
+    // 響應式 Canvas 解析度調整
+    function resizeCanvas() {
+      const rect = canvas.parentElement.getBoundingClientRect();
+      const dpr = window.devicePixelRatio || 1;
+      canvas.width = rect.width * dpr;
+      canvas.height = rect.height * dpr;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    }
+
+    window.addEventListener('resize', resizeCanvas);
+    resizeCanvas();
+
+    // 圓角矩形輔助繪圖函式
+    function drawRoundRect(x, y, w, h, r, fill, stroke, lineWidth = 1.5) {
+      ctx.beginPath();
+      ctx.roundRect(x, y, w, h, r);
+      if (fill) {
+        ctx.fillStyle = fill;
+        ctx.fill();
+      }
+      if (stroke) {
+        ctx.lineWidth = lineWidth;
+        ctx.strokeStyle = stroke;
+        ctx.stroke();
+      }
+    }
+
+    // 繪製箭頭輔助函式
+    function drawArrow(x1, y1, x2, y2, color, dashed = false, label = '') {
+      ctx.save();
+      ctx.beginPath();
+      if (dashed) ctx.setLineDash([5, 4]);
+      ctx.moveTo(x1, y1);
+      ctx.lineTo(x2, y2);
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      // 箭頭頭部
+      const angle = Math.atan2(y2 - y1, x2 - x1);
+      const headLen = 9;
+      ctx.setLineDash([]);
+      ctx.beginPath();
+      ctx.moveTo(x2, y2);
+      ctx.lineTo(x2 - headLen * Math.cos(angle - Math.PI / 6), y2 - headLen * Math.sin(angle - Math.PI / 6));
+      ctx.lineTo(x2 - headLen * Math.cos(angle + Math.PI / 6), y2 - headLen * Math.sin(angle + Math.PI / 6));
+      ctx.closePath();
+      ctx.fillStyle = color;
+      ctx.fill();
+
+      if (label) {
+        ctx.font = 'bold 11px Inter, "Noto Sans TC", sans-serif';
+        ctx.fillStyle = color;
+        ctx.textAlign = 'center';
+        ctx.fillText(label, (x1 + x2) / 2 + (x1 === x2 ? 46 : 0), (y1 + y2) / 2 - 4);
+      }
+      ctx.restore();
+    }
+
+    // 取得當前所處階段 (0 ~ 3)
+    function getCurrentStage(p) {
+      if (p < STAGE_BOUNDS[1]) return 0;
+      if (p < STAGE_BOUNDS[2]) return 1;
+      if (p < STAGE_BOUNDS[3]) return 2;
+      return 3;
+    }
+
+    // 主繪製邏輯
+    function render() {
+      const W = canvas.width / (window.devicePixelRatio || 1);
+      const H = canvas.height / (window.devicePixelRatio || 1);
+
+      ctx.clearRect(0, 0, W, H);
+
+      const stage = getCurrentStage(progress);
+      const padX = Math.max(24, W * 0.035);
+      const trackX = padX + 165;
+      const trackW = W - trackX - padX;
+
+      // 階段 X 座標切分
+      const s0X = trackX;
+      const s1X = trackX + trackW * 0.20;
+      const s2X = trackX + trackW * 0.56;
+      const s3X = trackX + trackW * 0.80;
+      const endX = trackX + trackW;
+
+      // 當前進度游標 X 座標
+      let cursorX = trackX;
+      if (progress < STAGE_BOUNDS[1]) {
+        cursorX = s0X + ((progress - STAGE_BOUNDS[0]) / (STAGE_BOUNDS[1] - STAGE_BOUNDS[0])) * (s1X - s0X);
+      } else if (progress < STAGE_BOUNDS[2]) {
+        cursorX = s1X + ((progress - STAGE_BOUNDS[1]) / (STAGE_BOUNDS[2] - STAGE_BOUNDS[1])) * (s2X - s1X);
+      } else if (progress < STAGE_BOUNDS[3]) {
+        cursorX = s2X + ((progress - STAGE_BOUNDS[2]) / (STAGE_BOUNDS[3] - STAGE_BOUNDS[2])) * (s3X - s2X);
+      } else {
+        cursorX = s3X + ((progress - STAGE_BOUNDS[3]) / (STAGE_BOUNDS[4] - STAGE_BOUNDS[3])) * (endX - s3X);
+      }
+
+      // ---------------------------------------------------------
+      // 1. 頂部四階段進度橫幅
+      // ---------------------------------------------------------
+      const headerY = 20;
+      const headerH = 54;
+      const stagesMeta = [
+        { x: s0X, w: s1X - s0X - 6, title: 'STEP 1 · 啟用並關機', sub: '寫入 0x00B0 ➔ 關機', color: '#38bdf8' },
+        { x: s1X, w: s2X - s1X - 6, title: 'STEP 2 · 內部延遲計時 (180s)', sub: 'Delay Timer 等待系統穩定休眠', color: '#fbbf24' },
+        { x: s2X, w: s3X - s2X - 6, title: 'STEP 3 · 獨立漏電量測 (60s)', sub: 'PCM IC 採樣並記錄電流數據', color: '#34d399' },
+        { x: s3X, w: endX - s3X, title: 'STEP 4 · 重開機判讀', sub: '讀取 0x00B1 判定 PASS / FAIL', color: '#c084fc' }
+      ];
+
+      stagesMeta.forEach((st, idx) => {
+        const active = stage === idx;
+        drawRoundRect(
+          st.x,
+          headerY,
+          st.w,
+          headerH,
+          10,
+          active ? 'rgba(30, 41, 59, 0.95)' : 'rgba(15, 23, 42, 0.7)',
+          active ? st.color : '#1e293b',
+          active ? 2 : 1
+        );
+        ctx.font = 'bold 12px Inter, "Noto Sans TC", sans-serif';
+        ctx.fillStyle = active ? st.color : '#94a3b8';
+        ctx.textAlign = 'left';
+        ctx.fillText(st.title, st.x + 12, headerY + 22);
+
+        ctx.font = '11px Inter, "Noto Sans TC", sans-serif';
+        ctx.fillStyle = active ? '#f8fafc' : '#64748b';
+        ctx.fillText(st.sub, st.x + 12, headerY + 41);
+      });
+
+      // ---------------------------------------------------------
+      // 2. 雙軌道背景區塊：上軌 (Android OS / AP) vs 下軌 (電池 PCM IC)
+      // ---------------------------------------------------------
+      const osY = 96;
+      const osH = 138;
+      const pcmY = 266;
+      const pcmH = 185;
+
+      // 左側角色標籤卡：Android OS / AP
+      drawRoundRect(padX, osY, 150, osH, 12, '#1e293b', '#334155', 1.5);
+      ctx.font = 'bold 14px Inter, "Noto Sans TC", sans-serif';
+      ctx.fillStyle = '#38bdf8';
+      ctx.textAlign = 'left';
+      ctx.fillText('📱 手機端 (AP / OS)', padX + 14, osY + 30);
+      ctx.font = '11px Inter, "Noto Sans TC", sans-serif';
+      ctx.fillStyle = '#94a3b8';
+      ctx.fillText('• 負責下達 I2C 指令', padX + 14, osY + 56);
+      ctx.fillText('• 關機期間完全斷電', padX + 14, osY + 76);
+      ctx.fillText('• 無需維持喚醒 (Wake)', padX + 14, osY + 96);
+      ctx.fillStyle = '#38bdf8';
+      ctx.font = 'bold 11px Inter, "Noto Sans TC", sans-serif';
+      ctx.fillText('I2C / FG Driver', padX + 14, osY + 122);
+
+      // 左側角色標籤卡：電池 PCM IC
+      drawRoundRect(padX, pcmY, 150, pcmH, 12, '#1e293b', '#10b981', 1.5);
+      ctx.font = 'bold 14px Inter, "Noto Sans TC", sans-serif';
+      ctx.fillStyle = '#34d399';
+      ctx.textAlign = 'left';
+      ctx.fillText('🔋 電池 PCM 保護板', padX + 14, pcmY + 30);
+      ctx.font = '11px Inter, "Noto Sans TC", sans-serif';
+      ctx.fillStyle = '#cbd5e1';
+      ctx.fillText('• 內建獨立計時與 ADC', padX + 14, pcmY + 56);
+      ctx.fillText('• 自主執行 MPC 量測', padX + 14, pcmY + 76);
+      ctx.fillText('• 結果存於內部暫存器', padX + 14, pcmY + 96);
+      ctx.fillStyle = '#fbbf24';
+      ctx.font = 'bold 11px Inter, "Noto Sans TC", sans-serif';
+      ctx.fillText('Reg: 0x00B0 / 0x00B1', padX + 14, pcmY + 122);
+      ctx.fillStyle = '#94a3b8';
+      ctx.font = '11px Inter, "Noto Sans TC", sans-serif';
+      ctx.fillText('不依賴 OS 獨立運作', padX + 14, pcmY + 146);
+
+      // 上軌時間軸區段繪製 (Android OS)
+      // 階段1: 開機下指令
+      drawRoundRect(s0X, osY, s1X - s0X - 6, osH, 10, 'rgba(56, 189, 248, 0.14)', '#38bdf8', 1.5);
+      ctx.font = 'bold 13px Inter, "Noto Sans TC", sans-serif';
+      ctx.fillStyle = '#38bdf8';
+      ctx.textAlign = 'center';
+      ctx.fillText('OS 運行中', (s0X + s1X - 6) / 2, osY + 36);
+      ctx.font = '11px Inter, "Noto Sans TC", sans-serif';
+      ctx.fillStyle = '#e2e8f0';
+      ctx.fillText('寫入 Reg 0x00B0', (s0X + s1X - 6) / 2, osY + 62);
+      ctx.fillText('隨後執行正常關機', (s0X + s1X - 6) / 2, osY + 82);
+
+      // 階段2 & 3: OS 完全關機斷電區間 (橫跨 180s + 60s)
+      drawRoundRect(s1X, osY, s3X - s1X - 6, osH, 10, 'rgba(15, 23, 42, 0.85)', '#334155', 1.5);
+      ctx.font = 'bold 15px Inter, "Noto Sans TC", sans-serif';
+      ctx.fillStyle = '#64748b';
+      ctx.textAlign = 'center';
+      ctx.fillText('💤 Android OS 完全關機 (Power OFF / Zero OS Overhead)', (s1X + s3X - 6) / 2, osY + 58);
+      ctx.font = '12px Inter, "Noto Sans TC", sans-serif';
+      ctx.fillStyle = '#94a3b8';
+      ctx.fillText('此 240 秒期間 CPU 與系統完全斷電，無需任何軟體喚醒或背景服務', (s1X + s3X - 6) / 2, osY + 84);
+
+      // 階段4: 重新開機讀取 0x00B1
+      const resultColor = isLeakageFault ? '#f87171' : '#34d399';
+      drawRoundRect(s3X, osY, endX - s3X, osH, 10, 'rgba(192, 132, 252, 0.14)', '#c084fc', 1.5);
+      ctx.font = 'bold 13px Inter, "Noto Sans TC", sans-serif';
+      ctx.fillStyle = '#c084fc';
+      ctx.textAlign = 'center';
+      ctx.fillText('OS 重新開機', (s3X + endX) / 2, osY + 34);
+      ctx.font = '11px Inter, "Noto Sans TC", sans-serif';
+      ctx.fillStyle = '#e2e8f0';
+      ctx.fillText('讀取 Reg 0x00B1', (s3X + endX) / 2, osY + 56);
+      ctx.font = 'bold 12px Inter, "Noto Sans TC", sans-serif';
+      ctx.fillStyle = resultColor;
+      ctx.fillText(isLeakageFault ? '結果：異常漏電 FAIL' : '結果：電流正常 PASS', (s3X + endX) / 2, osY + 82);
+
+      // ---------------------------------------------------------
+      // 3. 下軌時間軸區段繪製 (電池 PCM IC 獨立運作 + 電流波形)
+      // ---------------------------------------------------------
+      // 階段1: 啟用 MPC 機制
+      drawRoundRect(s0X, pcmY, s1X - s0X - 6, pcmH, 10, 'rgba(56, 189, 248, 0.08)', '#334155', 1);
+      ctx.font = 'bold 12px Inter, "Noto Sans TC", sans-serif';
+      ctx.fillStyle = '#38bdf8';
+      ctx.textAlign = 'center';
+      ctx.fillText('MPC 機制已啟用', (s0X + s1X - 6) / 2, pcmY + 34);
+      ctx.font = '11px Inter, "Noto Sans TC", sans-serif';
+      ctx.fillStyle = '#94a3b8';
+      ctx.fillText('偵測到關機後', (s0X + s1X - 6) / 2, pcmY + 58);
+      ctx.fillText('自動觸發計時器', (s0X + s1X - 6) / 2, pcmY + 76);
+
+      // 階段2: 180 秒 Delay Timer
+      drawRoundRect(s1X, pcmY, s2X - s1X - 6, pcmH, 10, 'rgba(251, 191, 36, 0.10)', '#fbbf24', 1.5);
+      ctx.font = 'bold 13px Inter, "Noto Sans TC", sans-serif';
+      ctx.fillStyle = '#fbbf24';
+      ctx.textAlign = 'center';
+      ctx.fillText('⏳ 內部 Delay Timer：180 秒', (s1X + s2X - 6) / 2, pcmY + 30);
+      ctx.font = '11px Inter, "Noto Sans TC", sans-serif';
+      ctx.fillStyle = '#fde68a';
+      ctx.fillText('等待殘餘電容放電與周邊電路完全靜止（暫不採樣）', (s1X + s2X - 6) / 2, pcmY + 50);
+
+      // 階段3: 60 秒 漏電量測與內部記錄
+      drawRoundRect(s2X, pcmY, s3X - s2X - 6, pcmH, 10, 'rgba(16, 185, 129, 0.14)', '#34d399', 2);
+      ctx.font = 'bold 13px Inter, "Noto Sans TC", sans-serif';
+      ctx.fillStyle = '#34d399';
+      ctx.textAlign = 'center';
+      ctx.fillText('⚡ 漏電量測：60 秒', (s2X + s3X - 6) / 2, pcmY + 30);
+      ctx.font = '11px Inter, "Noto Sans TC", sans-serif';
+      ctx.fillStyle = '#a7f3d0';
+      ctx.fillText('精準積分靜態漏電流', (s2X + s3X - 6) / 2, pcmY + 50);
+      ctx.fillText('並寫入內部 Register 0x00B1', (s2X + s3X - 6) / 2, pcmY + 68);
+
+      // 階段4: 保持資料等待讀取
+      drawRoundRect(s3X, pcmY, endX - s3X, pcmH, 10, 'rgba(192, 132, 252, 0.10)', '#c084fc', 1.5);
+      ctx.font = 'bold 12px Inter, "Noto Sans TC", sans-serif';
+      ctx.fillStyle = '#c084fc';
+      ctx.textAlign = 'center';
+      ctx.fillText('0x00B1 數據就緒', (s3X + endX) / 2, pcmY + 34);
+      ctx.font = '11px Inter, "Noto Sans TC", sans-serif';
+      ctx.fillStyle = '#e2e8f0';
+      ctx.fillText('透過 I2C 回傳', (s3X + endX) / 2, pcmY + 58);
+      ctx.fillText('量測電流值給 OS', (s3X + endX) / 2, pcmY + 76);
+
+      // ---------------------------------------------------------
+      // 4. 在 PCM 軌道下方繪製「真實電流變化曲線 (mA)」
+      // ---------------------------------------------------------
+      const waveBaseY = pcmY + pcmH - 22;
+      const waveTopY = pcmY + 86;
+
+      // 基準虛線 (Threshold 門檻線)
+      const threshY = waveBaseY - 38;
+      ctx.save();
+      ctx.beginPath();
+      ctx.setLineDash([4, 4]);
+      ctx.moveTo(s0X + 10, threshY);
+      ctx.lineTo(endX - 10, threshY);
+      ctx.strokeStyle = 'rgba(248, 113, 113, 0.55)';
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+      ctx.font = '10px Inter, "Noto Sans TC", sans-serif';
+      ctx.fillStyle = '#f87171';
+      ctx.textAlign = 'left';
+      ctx.fillText('漏電判定上限門檻 (Leakage Threshold)', s1X + 12, threshY - 5);
+      ctx.restore();
+
+      // 繪製電流波形曲線
+      ctx.save();
+      ctx.beginPath();
+      ctx.lineWidth = 2.5;
+      ctx.strokeStyle = isLeakageFault ? '#f87171' : '#38bdf8';
+
+      // S0: 開機與關機瞬間大電流 (高點波動)
+      ctx.moveTo(s0X + 10, waveTopY + 6);
+      ctx.lineTo(s1X - 18, waveTopY + 10);
+      // S1 前半段: 關機後電容與周邊電流逐步衰減
+      ctx.bezierCurveTo(
+        s1X + 15, waveTopY + 12,
+        s1X + 45, waveBaseY - 12,
+        s1X + 95, isLeakageFault ? waveBaseY - 52 : waveBaseY - 10
+      );
+      // S1 後半段到 S3: 穩定靜態漏電水平線 (正常低電流 vs 異常高漏電)
+      const steadyY = isLeakageFault ? waveBaseY - 54 : waveBaseY - 10;
+      ctx.lineTo(s3X - 8, steadyY);
+      // S3: 重新開機電流拉升
+      ctx.lineTo(s3X + 12, waveTopY + 8);
+      ctx.lineTo(endX - 10, waveTopY + 6);
+      ctx.stroke();
+
+      // 標示 60s 採樣區間高亮區塊
+      ctx.fillStyle = isLeakageFault ? 'rgba(248, 113, 113, 0.22)' : 'rgba(52, 211, 153, 0.22)';
+      ctx.fillRect(s2X + 4, steadyY - 8, (s3X - s2X) - 12, waveBaseY - steadyY + 8);
+
+      ctx.font = 'bold 11px Inter, "Noto Sans TC", sans-serif';
+      ctx.fillStyle = isLeakageFault ? '#fca5a5' : '#6ee7b7';
+      ctx.textAlign = 'center';
+      ctx.fillText(
+        isLeakageFault ? '異常漏電！電流高於門檻 (FAIL)' : '靜態電流極低，符合規格 (PASS)',
+        (s2X + s3X - 6) / 2,
+        waveBaseY - 2
+      );
+      ctx.restore();
+
+      // ---------------------------------------------------------
+      // 5. 跨軌道垂直通訊箭頭 (0x00B0 寫入 & 0x00B1 讀取)
+      // ---------------------------------------------------------
+      const writeX = (s0X + s1X - 6) / 2;
+      drawArrow(writeX, osY + osH - 4, writeX, pcmY + 4, '#38bdf8', false, 'Write 0x00B0');
+
+      const readX = (s3X + endX) / 2;
+      drawArrow(readX, pcmY + 4, readX, osY + osH - 4, '#c084fc', false, 'Read 0x00B1');
+
+      // ---------------------------------------------------------
+      // 6. 動態時間進度游標線 (Playhead) 與底部即時狀態解說欄
+      // ---------------------------------------------------------
+      ctx.save();
+      ctx.beginPath();
+      ctx.moveTo(cursorX, 14);
+      ctx.lineTo(cursorX, pcmY + pcmH + 12);
+      ctx.strokeStyle = '#f8fafc';
+      ctx.lineWidth = 2;
+      ctx.setLineDash([4, 3]);
+      ctx.stroke();
+
+      // 游標頂部時間標籤
+      let simSecText = '';
+      if (stage === 0) {
+        simSecText = 'T = 0s (關機前)';
+      } else if (stage === 1) {
+        const sec = Math.round(((progress - STAGE_BOUNDS[1]) / (STAGE_BOUNDS[2] - STAGE_BOUNDS[1])) * 180);
+        simSecText = `T = ${sec}s / 180s`;
+      } else if (stage === 2) {
+        const sec = 180 + Math.round(((progress - STAGE_BOUNDS[2]) / (STAGE_BOUNDS[3] - STAGE_BOUNDS[2])) * 60);
+        simSecText = `T = ${sec}s (量測中)`;
+      } else {
+        simSecText = 'T > 240s (重開機)';
+      }
+
+      const badgeW = 114;
+      const badgeX = Math.min(Math.max(cursorX - badgeW / 2, trackX), endX - badgeW);
+      drawRoundRect(badgeX, pcmY + pcmH + 14, badgeW, 24, 6, '#f8fafc', null);
+      ctx.font = 'bold 11px Inter, "Noto Sans TC", sans-serif';
+      ctx.fillStyle = '#0f172a';
+      ctx.textAlign = 'center';
+      ctx.fillText(simSecText, badgeX + badgeW / 2, pcmY + pcmH + 30);
+      ctx.restore();
+
+      // 底部即時狀態解說橫幅
+      const statusBoxY = H - 54;
+      drawRoundRect(padX, statusBoxY, W - padX * 2, 40, 10, '#1e293b', '#334155', 1);
+
+      const stageDescriptions = [
+        '【階段 1】手機透過 I2C 寫入電池 Register 0x00B0 啟用 MPC 漏電偵測，隨即執行關機。',
+        '【階段 2】手機已徹底關機！電池 PCM IC 內部啟動 180 秒 Delay Timer，等待系統殘餘電流完全穩定。',
+        '【階段 3】180 秒結束！PCM IC 獨立執行 60 秒靜態電流採樣，並將量測結果儲存於 IC 內部記憶體。',
+        isLeakageFault
+          ? '【階段 4】手機重新開機讀取 Register 0x00B1 ➔ 檢出關機期間存在異常漏電（判定 FAIL，攔截排查硬體漏電）。'
+          : '【階段 4】手機重新開機讀取 Register 0x00B1 ➔ 確認關機靜態漏電流正常（判定 PASS，無需喚醒即可精準驗證）。'
+      ];
+
+      ctx.font = 'bold 13px Inter, "Noto Sans TC", sans-serif';
+      ctx.fillStyle = stage === 3 && isLeakageFault ? '#f87171' : '#38bdf8';
+      ctx.textAlign = 'left';
+      ctx.fillText(stageDescriptions[stage], padX + 16, statusBoxY + 25);
+    }
+
+    // 動畫迴圈
+    function animate(timestamp) {
+      if (!lastTimestamp) lastTimestamp = timestamp;
+      const dt = (timestamp - lastTimestamp) / 1000;
+      lastTimestamp = timestamp;
+
+      if (isPlaying) {
+        progress += dt * 0.085; // 約 11.7 秒跑完一個完整週期
+        if (progress >= 1.0) {
+          progress = 0.0;
+        }
+      }
+
+      render();
+      requestAnimationFrame(animate);
+    }
+
+    // 控制按鈕事件綁定
+    const btnPlayPause = document.getElementById('btnPlayPause');
+    const playIcon = document.getElementById('playIcon');
+    const playText = document.getElementById('playText');
+
+    btnPlayPause.addEventListener('click', () => {
+      isPlaying = !isPlaying;
+      playIcon.textContent = isPlaying ? '⏸' : '▶';
+      playText.textContent = isPlaying ? '暫停模擬' : '繼續播放';
+    });
+
+    document.getElementById('btnReset').addEventListener('click', () => {
+      progress = 0;
+      isPlaying = true;
+      playIcon.textContent = '⏸';
+      playText.textContent = '暫停模擬';
+    });
+
+    const btnToggleFault = document.getElementById('btnToggleFault');
+    const faultModeLabel = document.getElementById('faultModeLabel');
+
+    btnToggleFault.addEventListener('click', () => {
+      isLeakageFault = !isLeakageFault;
+      if (isLeakageFault) {
+        faultModeLabel.textContent = '異常漏電 (FAIL)';
+        btnToggleFault.className =
+          'px-4 py-2.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 active:scale-95 text-rose-300 font-semibold text-sm border border-rose-500/40 transition cursor-pointer';
+      } else {
+        faultModeLabel.textContent = '正常機台 (PASS)';
+        btnToggleFault.className =
+          'px-4 py-2.5 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 active:scale-95 text-emerald-300 font-semibold text-sm border border-emerald-500/40 transition cursor-pointer';
+      }
+      render();
+    });
+
+    document.querySelectorAll('.stage-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const idx = parseInt(btn.getAttribute('data-stage'), 10);
+        progress = STAGE_BOUNDS[idx] + 0.02;
+        isPlaying = false;
+        playIcon.textContent = '▶';
+        playText.textContent = '繼續播放';
+        render();
+      });
+    });
+
+    window.onload = function () {
+      resizeCanvas();
+      requestAnimationFrame(animate);
+    };
+  </script>
+</body>
+</html>
