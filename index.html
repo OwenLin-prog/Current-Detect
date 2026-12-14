@@ -151,6 +151,49 @@
       }
     }
 
+    // Helper: Draw single-line text scaled to fit maxWidth
+    function drawFittedText(text, x, y, maxWidth, fontSpec, fillStyle, align = 'center') {
+      ctx.save();
+      ctx.font = fontSpec;
+      ctx.fillStyle = fillStyle;
+      ctx.textAlign = align;
+      const measured = ctx.measureText(text).width;
+      if (measured > maxWidth && maxWidth > 0) {
+        const match = fontSpec.match(/^([^\d]*)(\d+(?:\.\d+)?)px(.*)$/);
+        if (match) {
+          const scaledSize = Math.max(8.5, parseFloat(match[2]) * (maxWidth / measured));
+          ctx.font = `${match[1]}${scaledSize.toFixed(1)}px${match[3]}`;
+        }
+      }
+      ctx.fillText(text, x, y);
+      ctx.restore();
+    }
+
+    // Helper: Draw multi-line wrapped text centered/left within maxWidth
+    function drawWrappedText(text, x, y, maxWidth, lineHeight, fontSpec, fillStyle, align = 'center') {
+      ctx.save();
+      ctx.font = fontSpec;
+      ctx.fillStyle = fillStyle;
+      ctx.textAlign = align;
+      const words = text.split(' ');
+      let line = '';
+      let currY = y;
+      for (let i = 0; i < words.length; i++) {
+        const testLine = line ? line + ' ' + words[i] : words[i];
+        if (ctx.measureText(testLine).width > maxWidth && line) {
+          ctx.fillText(line, x, currY);
+          line = words[i];
+          currY += lineHeight;
+        } else {
+          line = testLine;
+        }
+      }
+      if (line) {
+        ctx.fillText(line, x, currY);
+      }
+      ctx.restore();
+    }
+
     // Helper: Draw arrow with optional label
     function drawArrow(x1, y1, x2, y2, color, dashed = false, label = '') {
       ctx.save();
@@ -245,14 +288,25 @@
           active ? st.color : '#1e293b',
           active ? 2 : 1
         );
-        ctx.font = 'bold 12px Inter, sans-serif';
-        ctx.fillStyle = active ? st.color : '#94a3b8';
-        ctx.textAlign = 'left';
-        ctx.fillText(st.title, st.x + 12, headerY + 22);
+        drawFittedText(
+          st.title,
+          st.x + 10,
+          headerY + 22,
+          st.w - 20,
+          'bold 11.5px Inter, sans-serif',
+          active ? st.color : '#94a3b8',
+          'left'
+        );
 
-        ctx.font = '11px Inter, sans-serif';
-        ctx.fillStyle = active ? '#f8fafc' : '#64748b';
-        ctx.fillText(st.sub, st.x + 12, headerY + 41);
+        drawFittedText(
+          st.sub,
+          st.x + 10,
+          headerY + 41,
+          st.w - 20,
+          '10.5px Inter, sans-serif',
+          active ? '#f8fafc' : '#64748b',
+          'left'
+        );
       });
 
       // ---------------------------------------------------------
@@ -261,128 +315,77 @@
       const osY = 96;
       const osH = 138;
       const pcmY = 266;
-      const pcmH = 185;
+      const pcmH = 192;
 
       // Left Role Card: Android OS / AP
       drawRoundRect(padX, osY, 160, osH, 12, '#1e293b', '#334155', 1.5);
-      ctx.font = 'bold 13px Inter, sans-serif';
-      ctx.fillStyle = '#38bdf8';
-      ctx.textAlign = 'left';
-      ctx.fillText('📱 Phone AP / OS', padX + 14, osY + 30);
-      ctx.font = '11px Inter, sans-serif';
-      ctx.fillStyle = '#94a3b8';
-      ctx.fillText('• Sends I2C commands', padX + 14, osY + 56);
-      ctx.fillText('• Full power off in test', padX + 14, osY + 76);
-      ctx.fillText('• Zero wake-lock needed', padX + 14, osY + 96);
-      ctx.fillStyle = '#38bdf8';
-      ctx.font = 'bold 11px Inter, sans-serif';
-      ctx.fillText('I2C / FG Driver', padX + 14, osY + 122);
+      drawFittedText('📱 Phone AP / OS', padX + 12, osY + 30, 136, 'bold 13px Inter, sans-serif', '#38bdf8', 'left');
+      drawFittedText('• Sends I2C commands', padX + 12, osY + 56, 136, '11px Inter, sans-serif', '#94a3b8', 'left');
+      drawFittedText('• Full power off in test', padX + 12, osY + 76, 136, '11px Inter, sans-serif', '#94a3b8', 'left');
+      drawFittedText('• Zero wake-lock needed', padX + 12, osY + 96, 136, '11px Inter, sans-serif', '#94a3b8', 'left');
+      drawFittedText('I2C / FG Driver', padX + 12, osY + 122, 136, 'bold 11px Inter, sans-serif', '#38bdf8', 'left');
 
       // Left Role Card: Battery PCM IC
       drawRoundRect(padX, pcmY, 160, pcmH, 12, '#1e293b', '#10b981', 1.5);
-      ctx.font = 'bold 13px Inter, sans-serif';
-      ctx.fillStyle = '#34d399';
-      ctx.textAlign = 'left';
-      ctx.fillText('🔋 Battery PCM IC', padX + 14, pcmY + 30);
-      ctx.font = '11px Inter, sans-serif';
-      ctx.fillStyle = '#cbd5e1';
-      ctx.fillText('• Internal LPO Timer & ADC', padX + 14, pcmY + 56);
-      ctx.fillText('• Standalone MPC sampling', padX + 14, pcmY + 76);
-      ctx.fillText('• Logs result in register', padX + 14, pcmY + 96);
-      ctx.fillStyle = '#fbbf24';
-      ctx.font = 'bold 11px Inter, sans-serif';
-      ctx.fillText('Reg: 0x00B0 / 0x00B1', padX + 14, pcmY + 122);
-      ctx.fillStyle = '#94a3b8';
-      ctx.font = '11px Inter, sans-serif';
-      ctx.fillText('OS-Independent Operation', padX + 14, pcmY + 146);
+      drawFittedText('🔋 Battery PCM IC', padX + 12, pcmY + 30, 136, 'bold 13px Inter, sans-serif', '#34d399', 'left');
+      drawFittedText('• Internal LPO Timer & ADC', padX + 12, pcmY + 56, 136, '11px Inter, sans-serif', '#cbd5e1', 'left');
+      drawFittedText('• Standalone MPC sampling', padX + 12, pcmY + 76, 136, '11px Inter, sans-serif', '#cbd5e1', 'left');
+      drawFittedText('• Logs result in register', padX + 12, pcmY + 96, 136, '11px Inter, sans-serif', '#cbd5e1', 'left');
+      drawFittedText('Reg: 0x00B0 / 0x00B1', padX + 12, pcmY + 122, 136, 'bold 11px Inter, sans-serif', '#fbbf24', 'left');
+      drawFittedText('OS-Independent Operation', padX + 12, pcmY + 146, 136, '11px Inter, sans-serif', '#94a3b8', 'left');
 
       // Top Track Segments (Android OS)
       // Stage 1: Active before shutdown
-      drawRoundRect(s0X, osY, s1X - s0X - 6, osH, 10, 'rgba(56, 189, 248, 0.14)', '#38bdf8', 1.5);
-      ctx.font = 'bold 13px Inter, sans-serif';
-      ctx.fillStyle = '#38bdf8';
-      ctx.textAlign = 'center';
-      ctx.fillText('OS Active', (s0X + s1X - 6) / 2, osY + 36);
-      ctx.font = '11px Inter, sans-serif';
-      ctx.fillStyle = '#e2e8f0';
-      ctx.fillText('Write Reg 0x00B0', (s0X + s1X - 6) / 2, osY + 62);
-      ctx.fillText('Execute Normal Shutdown', (s0X + s1X - 6) / 2, osY + 82);
+      const s0W = s1X - s0X - 6;
+      drawRoundRect(s0X, osY, s0W, osH, 10, 'rgba(56, 189, 248, 0.14)', '#38bdf8', 1.5);
+      drawFittedText('OS Active', s0X + s0W / 2, osY + 36, s0W - 16, 'bold 13px Inter, sans-serif', '#38bdf8', 'center');
+      drawFittedText('Write Reg 0x00B0', s0X + s0W / 2, osY + 62, s0W - 16, '11px Inter, sans-serif', '#e2e8f0', 'center');
+      drawFittedText('Execute Normal Shutdown', s0X + s0W / 2, osY + 82, s0W - 16, '11px Inter, sans-serif', '#e2e8f0', 'center');
 
       // Stages 2 & 3: OS Completely Powered Off (240s span)
-      drawRoundRect(s1X, osY, s3X - s1X - 6, osH, 10, 'rgba(15, 23, 42, 0.85)', '#334155', 1.5);
-      ctx.font = 'bold 15px Inter, sans-serif';
-      ctx.fillStyle = '#64748b';
-      ctx.textAlign = 'center';
-      ctx.fillText('💤 Android OS Powered OFF (Zero OS Overhead / No Wake-Up)', (s1X + s3X - 6) / 2, osY + 58);
-      ctx.font = '12px Inter, sans-serif';
-      ctx.fillStyle = '#94a3b8';
-      ctx.fillText('AP CPU & system rails remain completely off throughout the entire 240s window', (s1X + s3X - 6) / 2, osY + 84);
+      const s12W = s3X - s1X - 6;
+      drawRoundRect(s1X, osY, s12W, osH, 10, 'rgba(15, 23, 42, 0.85)', '#334155', 1.5);
+      drawFittedText('💤 Android OS Powered OFF (Zero OS Overhead / No Wake-Up)', s1X + s12W / 2, osY + 58, s12W - 24, 'bold 14px Inter, sans-serif', '#64748b', 'center');
+      drawFittedText('AP CPU & system rails remain completely off throughout the entire 240s window', s1X + s12W / 2, osY + 84, s12W - 24, '11.5px Inter, sans-serif', '#94a3b8', 'center');
 
       // Stage 4: Reboot & Read 0x00B1
+      const s3W = endX - s3X;
       const resultColor = isLeakageFault ? '#f87171' : '#34d399';
-      drawRoundRect(s3X, osY, endX - s3X, osH, 10, 'rgba(192, 132, 252, 0.14)', '#c084fc', 1.5);
-      ctx.font = 'bold 13px Inter, sans-serif';
-      ctx.fillStyle = '#c084fc';
-      ctx.textAlign = 'center';
-      ctx.fillText('OS Rebooted', (s3X + endX) / 2, osY + 34);
-      ctx.font = '11px Inter, sans-serif';
-      ctx.fillStyle = '#e2e8f0';
-      ctx.fillText('Read Reg 0x00B1', (s3X + endX) / 2, osY + 56);
-      ctx.font = 'bold 12px Inter, sans-serif';
-      ctx.fillStyle = resultColor;
-      ctx.fillText(isLeakageFault ? 'Result: Leakage FAIL' : 'Result: Normal PASS', (s3X + endX) / 2, osY + 82);
+      drawRoundRect(s3X, osY, s3W, osH, 10, 'rgba(192, 132, 252, 0.14)', '#c084fc', 1.5);
+      drawFittedText('OS Rebooted', s3X + s3W / 2, osY + 34, s3W - 16, 'bold 13px Inter, sans-serif', '#c084fc', 'center');
+      drawFittedText('Read Reg 0x00B1', s3X + s3W / 2, osY + 56, s3W - 16, '11px Inter, sans-serif', '#e2e8f0', 'center');
+      drawFittedText(isLeakageFault ? 'Result: Leakage FAIL' : 'Result: Normal PASS', s3X + s3W / 2, osY + 82, s3W - 16, 'bold 12px Inter, sans-serif', resultColor, 'center');
 
       // ---------------------------------------------------------
       // 3. Bottom Track Segments (Battery PCM IC + Current Waveform)
       // ---------------------------------------------------------
       // Stage 1: MPC Armed
-      drawRoundRect(s0X, pcmY, s1X - s0X - 6, pcmH, 10, 'rgba(56, 189, 248, 0.08)', '#334155', 1);
-      ctx.font = 'bold 12px Inter, sans-serif';
-      ctx.fillStyle = '#38bdf8';
-      ctx.textAlign = 'center';
-      ctx.fillText('MPC Armed', (s0X + s1X - 6) / 2, pcmY + 34);
-      ctx.font = '11px Inter, sans-serif';
-      ctx.fillStyle = '#94a3b8';
-      ctx.fillText('Auto-starts timer', (s0X + s1X - 6) / 2, pcmY + 58);
-      ctx.fillText('upon shutdown detect', (s0X + s1X - 6) / 2, pcmY + 76);
+      drawRoundRect(s0X, pcmY, s0W, pcmH, 10, 'rgba(56, 189, 248, 0.08)', '#334155', 1);
+      drawFittedText('MPC Armed', s0X + s0W / 2, pcmY + 32, s0W - 16, 'bold 12px Inter, sans-serif', '#38bdf8', 'center');
+      drawWrappedText('Auto-starts timer on shutdown', s0X + s0W / 2, pcmY + 54, s0W - 16, 15, '10.5px Inter, sans-serif', '#94a3b8', 'center');
 
       // Stage 2: 180s Delay Timer
-      drawRoundRect(s1X, pcmY, s2X - s1X - 6, pcmH, 10, 'rgba(251, 191, 36, 0.10)', '#fbbf24', 1.5);
-      ctx.font = 'bold 13px Inter, sans-serif';
-      ctx.fillStyle = '#fbbf24';
-      ctx.textAlign = 'center';
-      ctx.fillText('⏳ Internal Delay Timer: 180s', (s1X + s2X - 6) / 2, pcmY + 30);
-      ctx.font = '11px Inter, sans-serif';
-      ctx.fillStyle = '#fde68a';
-      ctx.fillText('Waits for residual capacitor discharge & full sleep (no sampling yet)', (s1X + s2X - 6) / 2, pcmY + 50);
+      const s1W = s2X - s1X - 6;
+      drawRoundRect(s1X, pcmY, s1W, pcmH, 10, 'rgba(251, 191, 36, 0.10)', '#fbbf24', 1.5);
+      drawFittedText('⏳ Internal Delay Timer: 180s', s1X + s1W / 2, pcmY + 28, s1W - 20, 'bold 13px Inter, sans-serif', '#fbbf24', 'center');
+      drawWrappedText('Waits for residual capacitor discharge & full sleep (no sampling yet)', s1X + s1W / 2, pcmY + 48, s1W - 24, 15, '11px Inter, sans-serif', '#fde68a', 'center');
 
       // Stage 3: 60s Leakage Measurement & Logging
-      drawRoundRect(s2X, pcmY, s3X - s2X - 6, pcmH, 10, 'rgba(16, 185, 129, 0.14)', '#34d399', 2);
-      ctx.font = 'bold 13px Inter, sans-serif';
-      ctx.fillStyle = '#34d399';
-      ctx.textAlign = 'center';
-      ctx.fillText('⚡ Leakage Sampling: 60s', (s2X + s3X - 6) / 2, pcmY + 30);
-      ctx.font = '11px Inter, sans-serif';
-      ctx.fillStyle = '#a7f3d0';
-      ctx.fillText('Integrates static leakage current', (s2X + s3X - 6) / 2, pcmY + 50);
-      ctx.fillText('& stores result in Reg 0x00B1', (s2X + s3X - 6) / 2, pcmY + 68);
+      const s2W = s3X - s2X - 6;
+      drawRoundRect(s2X, pcmY, s2W, pcmH, 10, 'rgba(16, 185, 129, 0.14)', '#34d399', 2);
+      drawFittedText('⚡ Leakage Sampling: 60s', s2X + s2W / 2, pcmY + 28, s2W - 16, 'bold 12.5px Inter, sans-serif', '#34d399', 'center');
+      drawWrappedText('Integrates static leakage & logs in Reg 0x00B1', s2X + s2W / 2, pcmY + 48, s2W - 18, 15, '10.5px Inter, sans-serif', '#a7f3d0', 'center');
 
       // Stage 4: Data Ready for Readout
-      drawRoundRect(s3X, pcmY, endX - s3X, pcmH, 10, 'rgba(192, 132, 252, 0.10)', '#c084fc', 1.5);
-      ctx.font = 'bold 12px Inter, sans-serif';
-      ctx.fillStyle = '#c084fc';
-      ctx.textAlign = 'center';
-      ctx.fillText('0x00B1 Ready', (s3X + endX) / 2, pcmY + 34);
-      ctx.font = '11px Inter, sans-serif';
-      ctx.fillStyle = '#e2e8f0';
-      ctx.fillText('Returns logged current', (s3X + endX) / 2, pcmY + 58);
-      ctx.fillText('via I2C to OS', (s3X + endX) / 2, pcmY + 76);
+      drawRoundRect(s3X, pcmY, s3W, pcmH, 10, 'rgba(192, 132, 252, 0.10)', '#c084fc', 1.5);
+      drawFittedText('0x00B1 Ready', s3X + s3W / 2, pcmY + 32, s3W - 16, 'bold 12px Inter, sans-serif', '#c084fc', 'center');
+      drawWrappedText('Returns logged current via I2C to OS', s3X + s3W / 2, pcmY + 54, s3W - 16, 15, '10.5px Inter, sans-serif', '#e2e8f0', 'center');
 
       // ---------------------------------------------------------
       // 4. Real-Time Current Waveform (mA) inside PCM Track
       // ---------------------------------------------------------
       const waveBaseY = pcmY + pcmH - 22;
-      const waveTopY = pcmY + 86;
+      const waveTopY = pcmY + 92;
 
       // Leakage Upper Threshold Dotted Line
       const threshY = waveBaseY - 38;
@@ -394,10 +397,7 @@
       ctx.strokeStyle = 'rgba(248, 113, 113, 0.55)';
       ctx.lineWidth = 1.2;
       ctx.stroke();
-      ctx.font = '10px Inter, sans-serif';
-      ctx.fillStyle = '#f87171';
-      ctx.textAlign = 'left';
-      ctx.fillText('Leakage Upper Limit Threshold', s1X + 12, threshY - 5);
+      drawFittedText('Leakage Upper Limit Threshold', s1X + 12, threshY - 5, s1W - 24, '10px Inter, sans-serif', '#f87171', 'left');
       ctx.restore();
 
       // Current Curve
@@ -423,13 +423,14 @@
       ctx.fillStyle = isLeakageFault ? 'rgba(248, 113, 113, 0.22)' : 'rgba(52, 211, 153, 0.22)';
       ctx.fillRect(s2X + 4, steadyY - 8, (s3X - s2X) - 12, waveBaseY - steadyY + 8);
 
-      ctx.font = 'bold 11px Inter, sans-serif';
-      ctx.fillStyle = isLeakageFault ? '#fca5a5' : '#6ee7b7';
-      ctx.textAlign = 'center';
-      ctx.fillText(
-        isLeakageFault ? 'Abnormal Leakage! Exceeds Limit (FAIL)' : 'Low Quiescent Current — Within Spec (PASS)',
-        (s2X + s3X - 6) / 2,
-        waveBaseY - 2
+      drawFittedText(
+        isLeakageFault ? 'Exceeds Limit (FAIL)' : 'Within Spec (PASS)',
+        s2X + s2W / 2,
+        waveBaseY - 3,
+        s2W - 16,
+        'bold 10.5px Inter, sans-serif',
+        isLeakageFault ? '#fca5a5' : '#6ee7b7',
+        'center'
       );
       ctx.restore();
 
@@ -489,10 +490,15 @@
           : '[STAGE 4] Phone reboots and reads Reg 0x00B1 ➔ Quiescent leakage within spec (PASS — verified with zero wake-up).'
       ];
 
-      ctx.font = 'bold 13px Inter, sans-serif';
-      ctx.fillStyle = stage === 3 && isLeakageFault ? '#f87171' : '#38bdf8';
-      ctx.textAlign = 'left';
-      ctx.fillText(stageDescriptions[stage], padX + 16, statusBoxY + 25);
+      drawFittedText(
+        stageDescriptions[stage],
+        padX + 16,
+        statusBoxY + 25,
+        W - padX * 2 - 32,
+        'bold 12.5px Inter, sans-serif',
+        stage === 3 && isLeakageFault ? '#f87171' : '#38bdf8',
+        'left'
+      );
     }
 
     // Animation loop
